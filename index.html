@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ndu Exam</title>
+<style>
+:root{--bg:#f3f6fb;--paper:#fff;--ink:#14213d;--line:#c9d4ea;--accent:#1d4ed8;--on:#fff;--mark:#c1121f}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1626;--paper:#172136;--ink:#e8eefc;--line:#33425f;--accent:#8fb0ff;--on:#0f1626;--mark:#ff8a8f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Tahoma,sans-serif}
+main{max-width:520px;margin:auto;padding:24px 16px}
+h1{margin:0 0 16px;border-bottom:3px double var(--mark);font-size:2rem}
+section{background:var(--paper);border:1px solid var(--line);padding:16px;margin-bottom:16px;border-radius:6px}
+h2{font-size:1.1rem;margin:0 0 8px}
+input,select,button{width:100%;padding:10px;margin-bottom:8px;font:inherit;border-radius:4px;border:1px solid var(--line);background:var(--paper);color:var(--ink)}
+button{background:var(--accent);color:var(--on);border:0;cursor:pointer}
+li{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:8px 0}
+ul{list-style:none;padding:0;margin:0}
+li b{color:var(--mark);white-space:nowrap}
+#msg{min-height:1.6em;color:var(--mark)}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Ndu Exam</h1>
+<p id="msg" role="status"></p>
+
+<section id="login">
+  <h2>تسجيل الدخول</h2>
+  <input id="email" type="email" placeholder="البريد الإلكتروني" dir="ltr">
+  <input id="password" type="password" placeholder="كلمة المرور" dir="ltr">
+  <button id="signin">دخول</button>
+</section>
+
+<div id="teacher" hidden>
+  <section>
+    <h2>امتحان جديد</h2>
+    <input id="title" placeholder="اسم المادة">
+    <button id="addExam">إضافة الامتحان</button>
+  </section>
+  <section>
+    <h2>إدخال نقطة</h2>
+    <select id="exam"></select>
+    <input id="student" type="email" placeholder="بريد الطالب" dir="ltr">
+    <input id="score" type="number" min="0" max="20" step="0.25" placeholder="النقطة من 20">
+    <button id="addScore">حفظ النقطة</button>
+  </section>
+</div>
+
+<section id="board" hidden>
+  <h2>النتائج</h2>
+  <ul id="list"></ul>
+</section>
+<button id="signout" hidden>خروج</button>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// ضع هنا بيانات مشروعك (المفتاح العام فقط، وليس السري)
+const URL_ = "https://dihgceulupkusysbjfku.supabase.co";
+const KEY = "YOUR-PUBLISHABLE-KEY";
+
+const $ = id => document.getElementById(id);
+const say = t => $("msg").textContent = t;
+let db, user, isTeacher = false;
+
+async function show() {
+  const { data } = await db.auth.getSession();
+  user = data.session?.user;
+  $("login").hidden = !!user;
+  $("board").hidden = $("signout").hidden = !user;
+  $("teacher").hidden = true;
+  if (!user) return;
+  const t = await db.from("teachers").select("id").eq("id", user.id).maybeSingle();
+  if (t.error) return say(t.error.message);
+  isTeacher = !!t.data;
+  $("teacher").hidden = !isTeacher;
+  if (isTeacher) await loadExams();
+  await loadResults();
+}
+
+async function loadExams() {
+  const { data, error } = await db.from("exams").select("id,title").eq("teacher_id", user.id);
+  if (error) return say(error.message);
+  $("exam").replaceChildren(...data.map(e => new Option(e.title, e.id)));
+}
+
+async function loadResults() {
+  const { data, error } = await db.from("results").select("score,student_email,exams(title)");
+  if (error) return say(error.message);
+  $("list").replaceChildren(...data.map(r => {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    const mark = document.createElement("b");
+    name.textContent = r.exams.title + (isTeacher ? " (" + r.student_email + ")" : "");
+    mark.textContent = r.score + " / 20";
+    li.append(name, mark);
+    return li;
+  }));
+  if (!data.length) $("list").textContent = "لا توجد نتائج بعد.";
+}
+
+$("signin").onclick = async () => {
+  say("");
+  const { error } = await db.auth.signInWithPassword({
+    email: $("email").value.trim(), password: $("password").value });
+  if (error) return say(error.message);
+  show();
+};
+$("signout").onclick = async () => { await db.auth.signOut(); say(""); show(); };
+$("addExam").onclick = async () => {
+  const title = $("title").value.trim();
+  if (!title) return say("اكتب اسم المادة.");
+  const { error } = await db.from("exams").insert({ title });
+  if (error) return say(error.message);
+  $("title").value = "";
+  say("تمت إضافة الامتحان.");
+  loadExams();
+};
+$("addScore").onclick = async () => {
+  const student_email = $("student").value.trim().toLowerCase();
+  const score = $("score").value;
+  if (!$("exam").value || !student_email || score === "") return say("املأ كل الخانات.");
+  const { error } = await db.from("results").upsert(
+    { exam_id: $("exam").value, student_email, score },
+    { onConflict: "exam_id,student_email" });
+  if (error) return say(error.message);
+  say("تم حفظ النقطة.");
+  loadResults();
+};
+
+if (!window.supabase || KEY.includes("YOUR-")) {
+  say("ضع رابط مشروع Supabase ومفتاحه العام في الملف.");
+} else {
+  db = window.supabase.createClient(URL_, KEY);
+  show();
+}
+</script>
+</body>
+</html>
